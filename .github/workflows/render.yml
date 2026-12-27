@@ -99,12 +99,13 @@ jobs:
           echo "$HOME/blender/$BLENDER_VER" >> "$GITHUB_PATH"
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
-          blender --version | head -1
+          "$HOME/blender/$BLENDER_VER/blender" --version | head -1
           ffmpeg -version | head -1
 
       - name: Build scenes and check cameras
         run: |
           set -e
+          mkdir -p scenes
           for M in christmas day; do
             blender -b --factory-startup -P build_scene.py -- --mode "$M" --save "scenes/scene_$M.blend" --quality preview | grep -E "^\[build\]"
             blender -b "scenes/scene_$M.blend" -P tools/check_cameras.py | tail -1
@@ -159,7 +160,7 @@ jobs:
           echo "$HOME/blender/$BLENDER_VER" >> "$GITHUB_PATH"
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
-          blender --version | head -1
+          "$HOME/blender/$BLENDER_VER/blender" --version | head -1
 
       - name: Build, render animatic frames and assemble the film
         run: |
@@ -168,6 +169,7 @@ jobs:
           if [ "${{ inputs.mode }}" = "both" ]; then MODES="christmas day"; fi
           if [ "${{ inputs.mode }}" = "day" ]; then MODES="day"; fi
           EVERY="${{ inputs.every }}"
+          mkdir -p scenes renders/final
           python3 tools/make_docs.py > /dev/null   # storyboard, shot list and room-title overlays from shots.py
           for M in $MODES; do
             echo "=== $M ==="
