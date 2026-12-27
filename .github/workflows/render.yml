@@ -150,6 +150,7 @@ jobs:
           if [ "${{ inputs.mode }}" = "both" ]; then MODES="christmas day"; fi
           if [ "${{ inputs.mode }}" = "day" ]; then MODES="day"; fi
           EVERY="${{ inputs.every }}"
+          python3 tools/make_docs.py > /dev/null   # storyboard, shot list and room-title overlays from shots.py
           for M in $MODES; do
             echo "=== $M ==="
             blender -b --factory-startup -P build_scene.py -- --mode "$M" --save "scenes/scene_$M.blend" --quality preview | grep -E "^\[build\]"
