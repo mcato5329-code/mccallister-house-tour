@@ -1,0 +1,197 @@
+name: Render McCallister house tour
+
+# Cloud video generation for the Home Alone house tour.
+#
+#   job = stills    (also runs on every push to main)  build both scenes, check cameras, render preview stills
+#   job = animatic  low-res preview of the whole film on a free GitHub-hosted runner (render 1 of every N frames)
+#   job = full      4K production render on a self-hosted GPU runner (labels: self-hosted, gpu)
+#
+# Everything is driven by build_scene.py, render_shots.py and tools/assemble_video.py, so the result is
+# byte-for-byte the same pipeline as a local run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Version to render"
+        type: choice
+        options: [christmas, day, both]
+        default: christmas
+      job:
+        description: "What to produce"
+        type: choice
+        options: [stills, animatic, full]
+        default: stills
+      quality:
+        description: "Render preset for job=full (preview/draft/final)"
+        type: choice
+        options: [preview, draft, final]
+        default: final
+      shots:
+        description: "Comma list of shots (e.g. S01,S07,S13A) or all"
+        default: all
+      every:
+        description: "Animatic frame step: render 1 of every N frames"
+        default: "12"
+      res:
+        description: "Resolution for stills / animatic (WxH)"
+        default: "640x360"
+      samples:
+        description: "Cycles samples for stills / animatic"
+        default: "12"
+      grade:
+        description: "ffmpeg colour grade at assembly"
+        type: choice
+        options: [film, off]
+        default: film
+      titles:
+        description: "Burn room titles into the animatic (needs DejaVu fonts, installed below)"
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/render.yml"
+      - "mccallister/**"
+      - "build_scene.py"
+      - "render_shots.py"
+      - "tools/**"
+      - "misc/**"
+
+permissions:
+  contents: read
+
+env:
+  BLENDER_VER: blender-4.5.9-linux-x64
+  BLENDER_URL: https://download.blender.org/release/Blender4.5/blender-4.5.9-linux-x64.tar.xz
+
+jobs:
+  stills:
+    if: github.event_name == 'push' || inputs.job == 'stills'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Blender 4.5 LTS
+        uses: actions/cache@v4
+        with:
+          path: ~/blender
+          key: ${{ env.BLENDER_VER }}
+
+      - name: Install Blender 4.5 LTS, ffmpeg, fonts
+        run: |
+          set -e
+          if [ ! -x "$HOME/blender/$BLENDER_VER/blender" ]; then
+            curl -fsSL -o /tmp/blender.tar.xz "$BLENDER_URL"
+            mkdir -p "$HOME/blender"
+            tar -xJf /tmp/blender.tar.xz -C "$HOME/blender"
+          fi
+          echo "$HOME/blender/$BLENDER_VER" >> "$GITHUB_PATH"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
+          blender --version | head -1
+          ffmpeg --version | head -1
+
+      - name: Build scenes and check cameras
+        run: |
+          set -e
+          for M in christmas day; do
+            blender -b --factory-startup -P build_scene.py -- --mode "$M" --save "scenes/scene_$M.blend" --quality preview | grep -E "^\[build\]"
+            blender -b "scenes/scene_$M.blend" -P tools/check_cameras.py | tail -1
+          done
+
+      - name: Render preview stills (volumetrics, bloom, polished floors, grade)
+        run: |
+          set -e
+          RES="${{ inputs.res || '640x360' }}"
+          SMP="${{ inputs.samples || '12' }}"
+          for M in christmas day; do
+            blender -b "scenes/scene_$M.blend" -P render_shots.py -- --mode "$M" --stills --quality preview \
+              --res "$RES" --samples "$SMP" --out "renders/preview_$M" | grep -E "^\[render\]"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-stills
+          path: renders/preview_*/stills/*.png
+          if-no-files-found: error
+
+  animatic:
+    if: github.event_name == 'workflow_dispatch' && inputs.job == 'animatic'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Blender 4.5 LTS
+        uses: actions/cache@v4
+        with:
+          path: ~/blender
+          key: ${{ env.BLENDER_VER }}
+
+      - name: Install Blender 4.5 LTS, ffmpeg, fonts
+        run: |
+          set -e
+          if [ ! -x "$HOME/blender/$BLENDER_VER/blender" ]; then
+            curl -fsSL -o /tmp/blender.tar.xz "$BLENDER_URL"
+            mkdir -p "$HOME/blender"
+            tar -xJf /tmp/blender.tar.xz -C "$HOME/blender"
+          fi
+          echo "$HOME/blender/$BLENDER_VER" >> "$GITHUB_PATH"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
+          blender --version | head -1
+
+      - name: Build, render animatic frames and assemble the film
+        run: |
+          set -e
+          MODES="christmas"
+          if [ "${{ inputs.mode }}" = "both" ]; then MODES="christmas day"; fi
+          if [ "${{ inputs.mode }}" = "day" ]; then MODES="day"; fi
+          EVERY="${{ inputs.every }}"
+          for M in $MODES; do
+            echo "=== $M ==="
+            blender -b --factory-startup -P build_scene.py -- --mode "$M" --save "scenes/scene_$M.blend" --quality preview | grep -E "^\[build\]"
+            blender -b "scenes/scene_$M.blend" -P render_shots.py -- --mode "$M" --shots "${{ inputs.shots }}" \
+              --quality preview --res "${{ inputs.res }}" --samples "${{ inputs.samples }}" --every "$EVERY" --anim | grep -E "^\[render\] shot"
+            EXTRA=""
+            if [ -f "misc/music_$M.wav" ]; then EXTRA="$EXTRA --music misc/music_$M.wav"; fi
+            if [ "${{ inputs.titles }}" = "true" ] && [ -d /usr/share/fonts/truetype/dejavu ]; then
+              EXTRA="$EXTRA --titles --fontdir /usr/share/fonts/truetype/dejavu"
+            fi
+            python3 tools/assemble_video.py --mode "$M" --fps 24 --every "$EVERY" --grade "${{ inputs.grade }}" \
+              --allow-missing $EXTRA --out "renders/final/mccallister_${M}_animatic.mp4"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: animatic
+          path: renders/final/*.mp4
+          if-no-files-found: error
+
+  full:
+    if: github.event_name == 'workflow_dispatch' && inputs.job == 'full'
+    # 4K production render: needs a self-hosted runner with a CUDA/OptiX GPU (labels: self-hosted, gpu)
+    # and Blender 4.5 LTS, ffmpeg and the DejaVu fonts installed on it.
+    runs-on: [self-hosted, gpu]
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ${{ fromJSON(inputs.mode == 'both' && '["christmas","day"]' || format('["{0}"]', inputs.mode)) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Render full film (shot by shot, resumable) and assemble with titles + grade + music
+        env:
+          BLENDER: blender
+        run: |
+          set -e
+          bash tools/render_all.sh "${{ matrix.mode }}" "${{ inputs.quality }}" --gpu
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: film-${{ matrix.mode }}-${{ inputs.quality }}
+          path: renders/final/*.mp4
+          if-no-files-found: error
