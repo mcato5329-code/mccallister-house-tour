@@ -83,7 +83,16 @@ jobs:
         run: |
           set -e
           if [ ! -x "$HOME/blender/$BLENDER_VER/blender" ]; then
-            curl -fsSL -o /tmp/blender.tar.xz "$BLENDER_URL"
+            # download.blender.org answers 403 to GitHub-hosted runners, so try mirrors first
+            for U in \
+              "https://mirrors.ocf.berkeley.edu/blender/release/Blender4.5/$BLENDER_VER.tar.xz" \
+              "https://mirror.clarkson.edu/blender/release/Blender4.5/$BLENDER_VER.tar.xz" \
+              "https://ftp.nluug.nl/pub/graphics/blender/release/Blender4.5/$BLENDER_VER.tar.xz" \
+              "$BLENDER_URL"; do
+              echo "Downloading $U"
+              if curl -fsSL --retry 3 -A "Mozilla/5.0" -o /tmp/blender.tar.xz "$U"; then break; fi
+            done
+            test -s /tmp/blender.tar.xz
             mkdir -p "$HOME/blender"
             tar -xJf /tmp/blender.tar.xz -C "$HOME/blender"
           fi
@@ -91,7 +100,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
           blender --version | head -1
-          ffmpeg --version | head -1
+          ffmpeg -version | head -1
 
       - name: Build scenes and check cameras
         run: |
@@ -134,7 +143,16 @@ jobs:
         run: |
           set -e
           if [ ! -x "$HOME/blender/$BLENDER_VER/blender" ]; then
-            curl -fsSL -o /tmp/blender.tar.xz "$BLENDER_URL"
+            # download.blender.org answers 403 to GitHub-hosted runners, so try mirrors first
+            for U in \
+              "https://mirrors.ocf.berkeley.edu/blender/release/Blender4.5/$BLENDER_VER.tar.xz" \
+              "https://mirror.clarkson.edu/blender/release/Blender4.5/$BLENDER_VER.tar.xz" \
+              "https://ftp.nluug.nl/pub/graphics/blender/release/Blender4.5/$BLENDER_VER.tar.xz" \
+              "$BLENDER_URL"; do
+              echo "Downloading $U"
+              if curl -fsSL --retry 3 -A "Mozilla/5.0" -o /tmp/blender.tar.xz "$U"; then break; fi
+            done
+            test -s /tmp/blender.tar.xz
             mkdir -p "$HOME/blender"
             tar -xJf /tmp/blender.tar.xz -C "$HOME/blender"
           fi
